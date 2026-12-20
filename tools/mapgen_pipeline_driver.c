@@ -22,8 +22,18 @@
 #include <string.h>
 #include <time.h>
 
+#ifdef _WIN32
 #include <windows.h>
 #include <dbghelp.h>
+#else
+/* The same record on Linux: signal + backtrace, no minidump.
+   (`_GNU_SOURCE` comes from the build line.) */
+#include <dlfcn.h>
+#include <execinfo.h>
+#include <inttypes.h>
+#include <signal.h>
+#include <unistd.h>
+#endif
 
 #include "common/mapgen_digest.h"
 #include "common/mapgen_divergence.h"
@@ -54,6 +64,7 @@ static char g_crash_dir[MAPCOMPILE_MAX_PATH];
 static const bool g_crash_filter = true;       /* the RED's mutation point */
 static uint32_t g_crash_at;                    /* test seam: `--crash-at N` */
 
+#ifdef _WIN32
 static void crash_offset(FILE *f, const char *what, DWORD64 address)
 {
     const HMODULE self = GetModuleHandleW(NULL);
@@ -117,6 +128,59 @@ static LONG WINAPI crash_filter(EXCEPTION_POINTERS *ep)
     }
     return EXCEPTION_EXECUTE_HANDLER;      /* the process ends with the fault's code */
 }
+
+#else
+static void crash_offset_elf(FILE *f, const char *what, uintptr_t address)
+{
+    Dl_info info;
+    if (address && dladdr1((void *)address, &info, NULL, RTLD_DL_LINKMAP)) {
+        if (info.dli_fname && strstr(info.dli_fname, "pipeline"))
+            fprintf(f, "%s pipeline%016" PRIxPTR " (in %s+0x%" PRIxPTR ")\n",
+                    what, (uintptr_t)address, info.dli_sname ? info.dli_sname : "?",
+                    (uintptr_t)(address - (uintptr_t)info.dli_saddr));
+        else
+            fprintf(f, "%s 0x%" PRIxPTR " (in %s)\n", what, (uintptr_t)address,
+                    info.dli_fname ? info.dli_fname : "?");
+    } else {
+        fprintf(f, "%s 0x%" PRIxPTR "\n", what, (uintptr_t)address);
+    }
+}
+
+static void crash_filter_posix(int signal_number, siginfo_t *info, void *unused)
+{
+    char path[MAPCOMPILE_MAX_PATH + 64];
+    const uint32_t attempt = MapGenPipeline_AttemptsSoFar();
+    snprintf(path, sizeof(path), "%s/crash.txt", g_crash_dir);
+    FILE *f = fopen(path, "w");
+    if (f) {
+        fprintf(f, "crash signal %d after %u attempts\n", signal_number, (unsigned)attempt);
+        fprintf(f, "fault address %p\n", info ? info->si_addr : NULL);
+        fprintf(f, "last %s\n", MapGenPipeline_LastProgress());
+        void *addresses[64];
+        const int n = backtrace(addresses, 64);
+        for (int k = 0; k < n; k++)
+            crash_offset_elf(f, "frame", (uintptr_t)addresses[k]);
+        fclose(f);
+    }
+    (void)unused;
+    /* die as the fault would have: with the same signal */
+    signal(signal_number, SIG_DFL);
+    raise(signal_number);
+}
+
+static void install_crash_filter_posix(void)
+{
+    struct sigaction sa;
+    memset(&sa, 0, sizeof(sa));
+    sa.sa_sigaction = crash_filter_posix;
+    sa.sa_flags = SA_SIGINFO;
+    sigaction(SIGSEGV, &sa, NULL);
+    sigaction(SIGBUS, &sa, NULL);
+    sigaction(SIGABRT, &sa, NULL);
+    sigaction(SIGILL, &sa, NULL);
+    sigaction(SIGFPE, &sa, NULL);
+}
+#endif
 
 /* The test seam: fault at the Nth candidate the run builds. Only `--crash-at`
    sets it; no product path does. */
@@ -233,6 +297,8 @@ static mapcompile_result_t run_stage(void *ctx,
      * night share, two bsp+vis runs on 4 threads differed, two on bsp 1 + vis 4 did not. The bsp stage is seconds.
      */
     const int threads = stage == MAPCOMPILE_STAGE_BSP ? MAPCOMPILE_PINNED_THREADS : request->threads;
+#ifdef _WIN32
+    /* cmd.exe quoting: doubled quotes escape a space into one argument. */
     const int n = real->python
         ? snprintf(command, sizeof(command),
                    "\"\"%s\" \"%s\" --behavior %s %s%s%s -threads %d"
@@ -252,6 +318,28 @@ static mapcompile_result_t run_stage(void *ctx,
                    stage == MAPCOMPILE_STAGE_RAD ? request->rad_flags : "", threads,
                    request->moddir, request->basedir, request->basedir,
                    request->job_dir, request->map_name);
+#else
+    /* sh quoting: one pair of quotes is one argument. */
+    const int n = real->python
+        ? snprintf(command, sizeof(command),
+                   "\"%s\" \"%s\" --behavior %s %s%s%s -threads %d"
+                   " -moddir \"%s\" -basedir \"%s\" \"%s/%s.map\" 2>&1",
+                   real->python, real->compiler, real->behavior,
+                   stage_flags(stage),
+                   /* brief 18 D1: the light pass's own flags to the fake too - its `light_limits` reads them */
+                   stage == MAPCOMPILE_STAGE_RAD && request->rad_flags[0] ? " " : "",
+                   stage == MAPCOMPILE_STAGE_RAD ? request->rad_flags : "", request->threads, request->moddir,
+                   request->basedir, request->job_dir, request->map_name)
+        : snprintf(command, sizeof(command),
+                   "\"%s\" %s%s%s -threads %d -moddir \"%s\""
+                   " -basedir \"%s\" -gamedir \"%s\" \"%s/%s.map\""
+                   " 2>&1",
+                   real->compiler, stage_flags(stage),
+                   stage == MAPCOMPILE_STAGE_RAD && request->rad_flags[0] ? " " : "",
+                   stage == MAPCOMPILE_STAGE_RAD ? request->rad_flags : "", threads,
+                   request->moddir, request->basedir, request->basedir,
+                   request->job_dir, request->map_name);
+#endif
     if (n <= 0 || (size_t)n >= sizeof(command))
         return MAPCOMPILE_ERR_INVALID_REQUEST;
 
@@ -618,9 +706,14 @@ int main(int argc, char **argv)
     }
     /* and no system crash window on the user's screen, ever - the record is
        the file; inherited by the compiler it spawns */
+#ifdef _WIN32
     SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
     if (g_crash_filter)
         SetUnhandledExceptionFilter(crash_filter);
+#else
+    if (g_crash_filter)
+        install_crash_filter_posix();
+#endif
     /* D28 (assignment 24): the run's wall clock and this process's CPU */
     const clock_t run_began = clock();
     const uint64_t run_cpu_began = Q2PROX_Cpu_ProcessMs();
