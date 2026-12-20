@@ -1006,7 +1006,7 @@ public sealed class Generation
         var r = g.Request;
         var args = new List<string>
         {
-            Path.Combine(Engine.Dir, "q2tool.exe"),
+            Path.Combine(Engine.Dir, Engine.Tool("q2tool")),
             g.BasePath,
             g.JobDir, "q2mg", r.Fidelity.ToString(CultureInfo.InvariantCulture), r.Seed.ToString(CultureInfo.InvariantCulture),
             "--moddir", Path.Combine(s.ClientDir, "baseq2"),
@@ -1071,13 +1071,13 @@ public sealed class Generation
         args.AddRange(new[] { "--checkpoints", resume || s.KeepCheckpoints ? "1" : "0" });
         g._job = new NativeJob();
         g.ApplyShare();
-        g._job.Start(Path.Combine(Engine.Dir, "pipeline.exe"), args, g.RunDir);
+        g._job.Start(Path.Combine(Engine.Dir, Engine.Tool("pipeline")), args, g.RunDir);
         WriteOwner(g.RunDir);
-        g.Log.Add($"pipeline.exe {string.Join(' ', args)}");
+        g.Log.Add($"{Engine.Tool("pipeline")} {string.Join(' ', args)}");
         try
         {
             File.AppendAllText(Path.Combine(g.RunDir, "launches.txt"),
-                               $"{DateTime.Now:yyyy-MM-dd HH:mm:ss} pipeline.exe {string.Join(' ', args)}\n");
+                               $"{DateTime.Now:yyyy-MM-dd HH:mm:ss} {Engine.Tool("pipeline")} {string.Join(' ', args)}\n");
         }
         catch (IOException)
         {
@@ -1089,7 +1089,7 @@ public sealed class Generation
     public static string? Missing(Settings s, string donor, IEnumerable<string>? grafts = null, bool scratch = false)
     {
         var engine = Engine.Dir;
-        foreach (var f in new[] { "pipeline.exe", "q2tool.exe" }
+        foreach (var f in new[] { Engine.Tool("pipeline"), Engine.Tool("q2tool") }
                      .Concat(new[] { donor }.Concat(grafts ?? Array.Empty<string>()).Where(d => d.Length > 0)
                                  .Select(d => Path.Combine("donors", d + ".bsp"))))
             if (!File.Exists(Path.Combine(engine, f)))
@@ -1190,10 +1190,10 @@ public sealed class Generation
            (3.49: min(day share of every CPU, 8) - 8 asked of 12 allowed, by night more than allowed) */
         var threads = ThreadsFor(ShareNow());
         var code = "import os,runpy,sys;" +
-                   $"os.environ['MAPGEN_Q2TOOL']=r'{Path.Combine(Engine.Dir, "q2tool.exe")}';" +
+                   $"os.environ['MAPGEN_Q2TOOL']=r'{Path.Combine(Engine.Dir, Engine.Tool("q2tool"))}';" +
                    $"sys.argv=[r'{tool}',r'{ScratchDir}','--params',r'{paramsPath}','--seed','{Request.Seed}'," +
                    $"'--name','{Request.Name}','--game',r'{game}','--threads','{threads}','--candidates','10','--tries','100'," +
-                   $"'--engine',r'{Path.Combine(Engine.Dir, "pipeline.exe")}','--show-mem','{ShowRoot}'];" +
+                   $"'--engine',r'{Path.Combine(Engine.Dir, Engine.Tool("pipeline"))}','--show-mem','{ShowRoot}'];" +
                    $"sys.stdout=open(r'{Path.Combine(ScratchDir, "scratch.txt")}','w',encoding='utf-8',buffering=1);" +
                    "sys.stderr=sys.stdout;" +
                    $"runpy.run_path(r'{tool}',run_name='__main__')";
@@ -1714,7 +1714,7 @@ public sealed class Generation
         var env = "import os;" + $"os.environ['MAPGEN_GAME']=r'{Path.Combine(_s.ClientDir, "baseq2")}';" +
                   $"os.environ['MAPGEN_DONORS']=r'{Engine.DonorsDir}';" +
                   (Directory.Exists(helpers) ? $"os.environ['MAPGEN_HELPERS']=r'{helpers}';" : "") +
-                  $"os.environ['MAPGEN_Q2TOOL']=r'{Path.Combine(Engine.Dir, "q2tool.exe")}';" +
+                  $"os.environ['MAPGEN_Q2TOOL']=r'{Path.Combine(Engine.Dir, Engine.Tool("q2tool"))}';" +
                   // brief 11 D2: the released Studio's texture pack (engine/textures/mapgen)
                   (File.Exists(Path.Combine(Engine.Dir, "textures", "mapgen", "catalogue.json"))
                       ? $"os.environ['MAPGEN_TEXTURE_PACK']=r'{Engine.Dir}';" : "");
@@ -2195,6 +2195,10 @@ public static class Engine
 {
     public static string Dir => Path.Combine(Settings.ProgramDir, "engine");
 
+    /// <summary>A program's file name on this platform: the .exe on Windows, bare on everything else.</summary>
+    public static string Tool(string name) =>
+        OperatingSystem.IsWindows() ? name + ".exe" : name;
+
     public static string DonorsDir => Path.Combine(Dir, "donors");
 
     public static string DonorPath(string name) => Path.Combine(DonorsDir, name + ".bsp");
@@ -2281,15 +2285,28 @@ public static class Engine
         {
             if (App.Settings.PythonPath is { Length: > 0 } chosen && File.Exists(chosen))
                 return chosen;
-            foreach (var dir in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(';'))
+            var name = Engine.Tool("python");
+            var sep = OperatingSystem.IsWindows() ? ';' : ':';
+            foreach (var dir in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(sep))
             {
                 try
                 {
-                    var p = Path.Combine(dir.Trim(), "python.exe");
+                    var p = Path.Combine(dir.Trim(), name);
                     if (dir.Length > 0 && File.Exists(p) && !p.Contains("WindowsApps", StringComparison.OrdinalIgnoreCase))
                         return p;
                 }
                 catch (ArgumentException) { }
+            }
+            if (!OperatingSystem.IsWindows())
+            {
+                // Linux: the distro's usual places, no version subfolders
+                foreach (var n in new[] { "python3.13", "python3.12", "python3.11", "python3", "python" })
+                {
+                    var which = RunWhich(n);
+                    if (which != null)
+                        return which;
+                }
+                return null;
             }
             // brief 10: an install without «Add to PATH» - the usual places, the newest first
             var roots = new[]
@@ -2312,6 +2329,28 @@ public static class Engine
                 }
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
             }
+            return null;
+        }
+    }
+
+    /// <summary>`which` on Linux: the program's full path, or null.</summary>
+    private static string? RunWhich(string name)
+    {
+        try
+        {
+            using var p = Process.Start(new ProcessStartInfo("which", name)
+            {
+                RedirectStandardOutput = true, RedirectStandardError = true,
+                UseShellExecute = false, CreateNoWindow = true,
+            });
+            if (p == null)
+                return null;
+            var said = p.StandardOutput.ReadToEnd().Trim();
+            p.WaitForExit(5000);
+            return p.ExitCode == 0 && said.Length > 0 && File.Exists(said) ? said : null;
+        }
+        catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException or IOException)
+        {
             return null;
         }
     }

@@ -16,6 +16,10 @@ namespace MapgenStudio;
 /// </summary>
 public static class Update
 {
+    /// <summary>This program's own file on the current platform: the exe on Windows, the bare name elsewhere.</summary>
+    public static readonly string AppSelf = Path.GetFileName(Environment.ProcessPath ?? "MapgenStudio");
+    public static readonly string Ext = OperatingSystem.IsWindows() ? ".exe" : "";
+
     public const string DefaultBase = "https://github.com/Quake-Journey/MAPGEN";
     public const string DefaultRaw = "https://raw.githubusercontent.com/Quake-Journey/MAPGEN/main";
 
@@ -90,9 +94,9 @@ public static class Update
             }
             var unpacked = Path.Combine(dir, "new");
             ZipFile.ExtractToDirectory(zip, unpacked);
-            var root = Directory.GetDirectories(unpacked).FirstOrDefault(d => File.Exists(Path.Combine(d, "MapgenStudio.exe")))
+            var root = Directory.GetDirectories(unpacked).FirstOrDefault(d => File.Exists(Path.Combine(d, AppSelf)))
                        ?? unpacked;
-            var exe = Path.Combine(root, "MapgenStudio.exe");
+            var exe = Path.Combine(root, AppSelf);
             if (!File.Exists(exe))
                 return Loc.T("update.noexe");
             say(Loc.T("update.applying"));
@@ -113,7 +117,7 @@ public static class Update
     }
 
     /// <summary>What a release replaces; the rest of the install folder (data/, the settings, temp/) is the user's.</summary>
-    private static readonly string[] Replaced = { "MapgenStudio.exe", "engine", "tools", "doc", "CHANGELOG.ru.md",
+    private static readonly string[] Replaced = { AppSelf, "engine", "tools", "doc", "CHANGELOG.ru.md",
                                                    "CHANGELOG.en.md", "LICENSE.txt", "THIRD_PARTY.md" };
 
     /// <summary>
@@ -140,9 +144,9 @@ public static class Update
                     Directory.Delete(keep, true);
                 Directory.Move(donors, keep);
             }
-            var exe = Path.Combine(to, "MapgenStudio.exe");
+            var exe = Path.Combine(to, AppSelf);
             if (File.Exists(exe))
-                File.Copy(exe, Path.Combine(to, "MapgenStudio.previous.exe"), true);
+                File.Copy(exe, Path.Combine(to, AppSelf + ".previous" + Ext), true);
             foreach (var item in Replaced)
             {
                 var src = Path.Combine(from, item);

@@ -107,7 +107,7 @@ public sealed partial class MainWindow
         var g = Generation.Start(req, s);
         w.Go("generate");
         Check("the run starts", await Until(() => g.Stage == "attempt", 20), g.Stage);
-        var launched = g.Log.FirstOrDefault(l => l.StartsWith("pipeline.exe")) ?? "";
+        var launched = g.Log.FirstOrDefault(l => l.StartsWith(Engine.Tool("pipeline"))) ?? "";
         Check("the creative options reach the generator", launched.Contains("--digs 3") && launched.Contains("--annexes 0 384 384 256")
               && launched.Contains("--spans 1"), launched.Length > 200 ? launched[^200..] : launched);
         Check("the base rebuilt with faithful skins leaves the stage named", g.Stage != "baseline-faithful", g.Stage);
@@ -194,7 +194,7 @@ public sealed partial class MainWindow
         await Task.Delay(300);
         var r = Generation.Resume(s, g.RunDir);
         w.Go("generate");
-        var relaunched = r.Log.FirstOrDefault(l => l.StartsWith("pipeline.exe")) ?? "";
+        var relaunched = r.Log.FirstOrDefault(l => l.StartsWith(Engine.Tool("pipeline"))) ?? "";
         Check("resumed, the same options go to the generator (the replay must deal the same plan)",
               relaunched.Contains("--digs 3") && relaunched.Contains("--annexes 0 384 384 256") && relaunched.Contains("--resume"));
         Check("resumed, it replays and goes on", await Until(() => r.Accepted > 0 || !r.Running, 20), r.Stage);
@@ -262,7 +262,7 @@ public sealed partial class MainWindow
         var bare = Generation.Start(req with { Name = "ui_test_bare" }, s);
         w.Go("generate");
         Check("without the steps on the disk the generator is told so",
-              (bare.Log.FirstOrDefault(l => l.StartsWith("pipeline.exe")) ?? "").Contains("--checkpoints 0"));
+              (bare.Log.FirstOrDefault(l => l.StartsWith(Engine.Tool("pipeline"))) ?? "").Contains("--checkpoints 0"));
         Check("without the steps on the disk the plan draws the map being built from memory",
               await Until(() => bare.Accepted >= 1
                                 && (w._runView?.Scheme.Model.Current?.Source ?? "").StartsWith("mem:"), 20),

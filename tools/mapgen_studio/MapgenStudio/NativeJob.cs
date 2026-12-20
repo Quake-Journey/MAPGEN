@@ -1,3 +1,5 @@
+#if WINDOWS
+
 using System.Runtime.InteropServices;
 using System.Text;
 
@@ -426,3 +428,5 @@ public sealed class NativeJob : IDisposable
     [DllImport("ntdll.dll")]
     private static extern int NtResumeProcess(IntPtr process);
 }
+
+#endif

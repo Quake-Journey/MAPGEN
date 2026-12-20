@@ -67,6 +67,12 @@ public static class PythonSetup
     /// </summary>
     public static async Task<string?> Install(Action<string> say)
     {
+        if (!OperatingSystem.IsWindows())
+        {
+            // no installer of ours on Linux: the distro's package manager is the way - ask for python3 there
+            say(Loc.T("python.linux"));
+            return Engine.Python;
+        }
         var dir = Path.Combine(App.Settings.TempPath, "python_setup");
         Directory.CreateDirectory(dir);
         var file = Path.Combine(dir, $"python-{Version}-amd64.exe");

@@ -1041,7 +1041,7 @@ public sealed partial class MainWindow : Window
     private Control HomeReady()
     {
         var (clientOk, exe) = Settings.CheckClient(S.ClientDir);
-        var engine = File.Exists(Path.Combine(Settings.ProgramDir, "engine", "pipeline.exe"));
+        var engine = File.Exists(Path.Combine(Settings.ProgramDir, "engine", Engine.Tool("pipeline")));
         var python = Engine.Python != null;
         var checks = Engine.Repo != null;
         Control Line(bool ok, string text, Control? fix = null)
@@ -2979,7 +2979,10 @@ reshaping families dropped at the plan (their own rules refuse them on this map)
     {
         try
         {
-            Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{file}\"") { UseShellExecute = true });
+            if (OperatingSystem.IsWindows())
+                Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{file}\"") { UseShellExecute = true });
+            else
+                Process.Start(new ProcessStartInfo("xdg-open", Path.GetDirectoryName(file) ?? ".") { UseShellExecute = false });
         }
         catch (Exception) { }
     }
@@ -2994,7 +2997,10 @@ reshaping families dropped at the plan (their own rules refuse them on this map)
         try
         {
             Directory.CreateDirectory(dir);
-            Process.Start(new ProcessStartInfo("explorer.exe", $"\"{dir}\"") { UseShellExecute = true });
+            if (OperatingSystem.IsWindows())
+                Process.Start(new ProcessStartInfo("explorer.exe", $"\"{dir}\"") { UseShellExecute = true });
+            else
+                Process.Start(new ProcessStartInfo("xdg-open", dir) { UseShellExecute = false });
         }
         catch (Exception) { }
     }

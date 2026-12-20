@@ -21,9 +21,21 @@ public static class MemFiles
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool GlobalMemoryStatusEx(ref MemoryStatusEx status);
 
-    /// <summary>The physical memory free right now, in bytes (0 when Windows will not say).</summary>
+    /// <summary>The physical memory free right now, in bytes (0 when the platform will not say).</summary>
     public static ulong FreeBytes()
     {
+        if (!OperatingSystem.IsWindows())
+        {
+            // Linux /proc/meminfo: MemAvailable is what a new mapping can use, in kB
+            try
+            {
+                foreach (var line in File.ReadLines("/proc/meminfo"))
+                    if (line.StartsWith("MemAvailable:", StringComparison.Ordinal))
+                        return ulong.Parse(line[14..].Trim().Split(' ')[0]) * 1024;
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or FormatException) { }
+            return 0;
+        }
         var s = new MemoryStatusEx { Length = (uint)Marshal.SizeOf<MemoryStatusEx>() };
         return GlobalMemoryStatusEx(ref s) ? s.AvailPhys : 0;
     }
