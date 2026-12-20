@@ -24,8 +24,26 @@
 #include <stdarg.h>
 #include <string.h>
 #include <time.h>
+#ifdef _WIN32
 #include <windows.h>
 #include <direct.h>
+#else
+#include <unistd.h>
+#include <sys/stat.h>
+#include <sys/mman.h>
+#include <fcntl.h>
+#include <ctype.h>
+#include <errno.h>
+#endif
+
+#ifdef _WIN32
+#define MSLEEP(ms) Sleep(ms)
+static int mkdir_p(const char *p) { return _mkdir(p); }
+#else
+#define MSLEEP(ms) usleep((unsigned long)(ms) * 1000ul)
+static int mkdir_p(const char *p) { return mkdir(p, 0777) < 0 && errno != EEXIST ? -1 : 0; }
+static unsigned long GetCurrentProcessId(void) { return (unsigned long)getpid(); }
+#endif
 
 static FILE *g_progress;
 static time_t g_began;
@@ -43,7 +61,18 @@ static void line(const char *fmt, ...)
 
 static int copy(const char *from, const char *to)
 {
+#ifdef _WIN32
     return CopyFileA(from, to, FALSE) ? 0 : -1;
+#else
+    FILE *f = fopen(from, "rb"), *t = fopen(to, "wb");
+    if (!f || !t) { if (f) fclose(f); if (t) fclose(t); return -1; }
+    char buf[65536]; size_t n;
+    int r = 0;
+    while ((n = fread(buf, 1, sizeof buf, f)) > 0)
+        if (fwrite(buf, 1, n, t) != n) { r = -1; break; }
+    fclose(f); fclose(t);
+    return r;
+#endif
 }
 
 /* row 411: a section held for the run's length, as the engine holds its working files */
@@ -51,6 +80,7 @@ static char g_root[128];
 
 static void put_section(const char *rel, const char *from)
 {
+#ifdef _WIN32
     FILE *f = fopen(from, "rb");
     if (!f)
         return;
@@ -73,6 +103,37 @@ static void put_section(const char *rel, const char *from)
     }
     fclose(f);
     /* never closed: the section lives as long as this run */
+#else
+    FILE *f = fopen(from, "rb");
+    if (!f)
+        return;
+    fseek(f, 0, SEEK_END);
+    const long n = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    /* Local\q2mem_<root>/<rel> has no name a POSIX shared object can take: "/q2mem_" + the root and the relative,
+       every run's own name, every other letter or mark made an underscore - the reader finds it by the same rule */
+    char name[320], plain[256];
+    snprintf(plain, sizeof(plain), "%s/%s", g_root, rel);
+    char *p = stpcpy(name, "/q2mem_");
+    const char *end = name + sizeof(name) - 1;
+    for (const char *c = plain; *c && p < end; c++)
+        *p++ = isalnum((unsigned char)*c) ? *c : '_';
+    *p = '\0';
+    const int fd = shm_open(name, O_CREAT | O_RDWR, 0666);
+    if (fd < 0) { fclose(f); return; }
+    if (ftruncate(fd, 32 + (off_t)n) != 0) { close(fd); fclose(f); return; }
+    unsigned char *view = mmap(NULL, 32 + (off_t)n, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    if (view == MAP_FAILED) { close(fd); fclose(f); return; }
+    memcpy(view, "Q2MEM1\0\0", 8);
+    const unsigned long long room = (unsigned long long)n, size = (unsigned long long)n;
+    memcpy(view + 8, &room, 8);
+    memcpy(view + 16, &size, 8);
+    const size_t got = fread(view + 32, 1, (size_t)n, f);
+    const unsigned long long present = got == (size_t)n ? 1 : 0;
+    memcpy(view + 24, &present, 8);
+    fclose(f);
+    close(fd);          /* the mapping outlives this: the section lives as long as this run's holders */
+#endif
 }
 
 static const char *FAMILIES[] = { "dig", "window", "widen-connector", "flood", "span", "reshape-room" };
@@ -103,11 +164,15 @@ int main(int argc, char **argv)
     const char *step_env = getenv("FAKE_STEP_MS");
     const int step = step_env ? atoi(step_env) : 300;
     char path[1024], path2[1024];
-    _mkdir(job);
+    mkdir_p(job);
     snprintf(path, sizeof(path), "%s/progress.txt", job);
     if (resume) {
         snprintf(path2, sizeof(path2), "%s/progress_before_resume.txt", job);
+#ifdef _WIN32
         MoveFileExA(path, path2, MOVEFILE_REPLACE_EXISTING);
+#else
+        rename(path, path2);
+#endif
     }
     g_progress = fopen(path, "wb");
     if (!g_progress)
@@ -178,7 +243,7 @@ int main(int argc, char **argv)
                          at[2], to[2], at[3], to[3]);
             }
             line("stage=warp-map try=%d x=\"%s\" y=\"%s\" z=\"\" lean_x=\"\" lean_y=\"\" turns=0 mirror=0", t, ax[0], ax[1]);
-            Sleep(step * 3);
+            MSLEEP(step * 3);
             line("stage=warp try=%d size=%d shape=50 area=%d parts=\"x=%.2f,%.2f,%.2f y=%.2f,%.2f,%.2f area=%d turn=0 mirror=0 "
                  "height=100 shift=0\" built=1 playable=%d places=9000 pickups=83 pickups_out=0 starts=10 stranded=0 "
                  "build_ms=900 walk_ms=20000 why=\"\"", t, warp, warp * 10, K[t][0][0], K[t][0][1], K[t][0][2], K[t][1][0],
@@ -193,11 +258,11 @@ int main(int argc, char **argv)
         put_section("baseline/q2mg.bsp", donor);
     if (memory <= 0) {
         snprintf(path, sizeof(path), "%s/baseline", job);
-        _mkdir(path);
+        mkdir_p(path);
         snprintf(path, sizeof(path), "%s/baseline/q2mg.bsp", job);
         copy(donor, path);
     }
-    Sleep(step);
+    MSLEEP(step);
     line("stage=baseline-faithful planes_missing=0 planes_added=0 residue_area=0 drawn=1 mapping=0");
     line("stage=plan offered=%d budget=%d target=%d digs=2 annexes=1 storeys=0 spans=1 floods=1 windows=2 reliquids=1", total, budget,
          target);
@@ -224,7 +289,7 @@ int main(int argc, char **argv)
         if (!replay) {
             line("stage=try edit=%d family=%s box=%d,%d,%d,%d,%d,%d", i, family, 100 + 150 * i, 200, 0,
                  228 + 150 * i, 456, 160);
-            Sleep(step);
+            MSLEEP(step);
         }
         compiles++;
         if (ok) {
@@ -236,7 +301,7 @@ int main(int argc, char **argv)
             }
             if (disk) {
                 snprintf(path, sizeof(path), "%s/try_%04d", job, i);
-                _mkdir(path);
+                mkdir_p(path);
                 snprintf(path, sizeof(path), "%s/try_%04d/q2mg.bsp", job, i);
                 copy(donor, path);
             }
@@ -257,10 +322,10 @@ int main(int argc, char **argv)
     }
     fclose(ledger);
     line("stage=judge");
-    Sleep(step);
+    MSLEEP(step);
     line("stage=light");
     snprintf(path, sizeof(path), "%s/lit", job);
-    _mkdir(path);
+    mkdir_p(path);
     snprintf(path, sizeof(path), "%s/lit/q2mg.bsp", job);
     copy(donor, path);
     /* the PO, 11.10: the donor's portal file beside the lit map, for the visibility's picture */
@@ -281,7 +346,7 @@ int main(int argc, char **argv)
     for (int k = 0; k < 4; k++)
         for (int tenths = 1; tenths <= 10; tenths++) {
             line("stage=light-step step=%s pass=%d tenths=%d", STEP[k], PASS[k], tenths);
-            Sleep(step / 2);
+            MSLEEP(step / 2);
         }
     line("stage=finish result=OK accepted=%d attempted=%d divergence=%d target=%d ended_by=- compiles=%d budget=%d"
          " rounds=1 bsp=\"%s\"", accepted, total, divergence, target, compiles, budget + 4, path);

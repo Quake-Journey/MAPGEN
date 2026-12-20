@@ -35,6 +35,13 @@ DONORS = Path(r"O:\Claude2\MapgenStudio\engine\donors")
 CLIENT = Path(r"O:\Claude2\q2pro-release")
 CASES = FAILED = 0
 
+# Linux: no .exe suffix, and the window needs a display - xvfb-run when there is none
+WINDOWS = os.name != "posix"
+EXE = ".exe" if WINDOWS else ""
+DISPLAY_RUNNER = ("" if os.environ.get("DISPLAY") or WINDOWS
+                  else ([shutil.which("xvfb-run") or "xvfb-run"] + (["-a"] if shutil.which("xvfb-run") else [])))
+DONOR_DIR = Path(os.environ.get("MAPGEN_DONORS", DONORS))
+
 
 def check(name: str, ok: bool, detail: str = "") -> bool:
     global CASES, FAILED
@@ -44,23 +51,31 @@ def check(name: str, ok: bool, detail: str = "") -> bool:
     return ok
 
 
-def build_studio(src: Path, out: Path, root: Path) -> str:
+def build_studio(src: Path, out: Path, root: str) -> str:
     env = dict(os.environ, DOTNET_CLI_TELEMETRY_OPTOUT="1", DOTNET_NOLOGO="1")
     if out.exists():
         shutil.rmtree(out)
-    r = load_guard.run(["dotnet", "build", str(src / "MapgenStudio" / "MapgenStudio.csproj"), "-c", "Release",
-                        "-o", str(out), f"-p:StudioBuildRoot={root}\\"], capture_output=True, text=True, env=env,
-                       timeout=1800)
-    return "" if r.returncode == 0 and (out / "MapgenStudio.exe").is_file() else (r.stdout + r.stderr)[-1500:]
+    args = ["dotnet", "build", str(src / "MapgenStudio" / "MapgenStudio.csproj"), "-c", "Release",
+            "-o", str(out), f"-p:StudioBuildRoot={root}\\"]
+    if not WINDOWS:
+        args = ["dotnet", "publish", str(src / "MapgenStudio" / "MapgenStudio.csproj"), "-c", "Release",
+                "-r", "linux-x64", "--self-contained", "true", "-o", str(out),
+                f"-p:StudioBuildRoot={root}/"]
+    r = load_guard.run(args, capture_output=True, text=True, env=env, timeout=1800)
+    exe = out / ("MapgenStudio" + EXE)
+    return "" if r.returncode == 0 and exe.is_file() else (r.stdout + r.stderr)[-1500:]
 
 
 def stage(studio: Path, fake: Path) -> None:
     engine = studio / "engine"
     (engine / "donors").mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(fake, engine / "pipeline.exe")
-    shutil.copyfile(fake, engine / "q2tool.exe")          # named, never run by the stand-in
+    for name in ("pipeline", "q2tool"):                   # q2tool named, never run by the stand-in
+        shutil.copyfile(fake, engine / (name + EXE))
+        if not WINDOWS:
+            (engine / (name + EXE)).chmod(0o755)
     for d in ("q2dm1.bsp", "koldduel1.bsp"):
-        shutil.copyfile(DONORS / d, engine / "donors" / d)
+        if (DONOR_DIR / d).is_file():
+            shutil.copyfile(DONOR_DIR / d, engine / "donors" / d)
     for d in ("data", "temp"):
         shutil.rmtree(studio / d, ignore_errors=True)
     # never a cover: the game is not launched by a test, whatever a run asks
@@ -71,9 +86,11 @@ def stage(studio: Path, fake: Path) -> None:
 def run(studio: Path) -> tuple[int, str]:
     # row 411: a second an attempt - at 300 ms a run under the machine's load could end before the walk stopped it
     env = dict(os.environ, FAKE_STEP_MS="1000")
+    argv = [str(studio / ("MapgenStudio" + EXE)), "--ui-test"]
+    if DISPLAY_RUNNER:
+        argv = DISPLAY_RUNNER + argv
     try:
-        r = load_guard.run([str(studio / "MapgenStudio.exe"), "--ui-test"], cwd=studio, env=env, timeout=600,
-                           capture_output=True, text=True)
+        r = load_guard.run(argv, cwd=studio, env=env, timeout=600, capture_output=True, text=True)
         code = r.returncode
     except subprocess.TimeoutExpired:
         code = -1
@@ -87,7 +104,7 @@ def main() -> int:
     ap.add_argument("--no-red", action="store_true")
     a = ap.parse_args()
     a.work.mkdir(parents=True, exist_ok=True)
-    fake = a.work / "fake_pipeline.exe"
+    fake = a.work / ("fake_pipeline" + EXE)
     r = subprocess.run(["gcc", "-O2", str(SRC / "fixtures" / "fake_pipeline.c"), "-o", str(fake)],
                        capture_output=True, text=True)
     if not check("the stand-in engine builds", r.returncode == 0 and fake.is_file(), r.stderr[-400:]):

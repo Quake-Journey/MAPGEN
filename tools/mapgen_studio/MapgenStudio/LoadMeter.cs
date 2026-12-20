@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Runtime.InteropServices;
 using Avalonia;
 using Avalonia.Controls;
@@ -15,6 +16,9 @@ public sealed class LoadMeter : Border
 {
     private readonly (TextBlock value, ProgressBar bar) _cpu, _ram, _gpu, _vram, _genCpu, _genRam;
     private ulong _idle, _kernel, _user;
+    private double _lBusy, _lIdle;
+    private bool _lSampled;
+    private double _memTotal, _memUsed;
     private long _jobCpu = -1;
     private DateTime _jobAt;
     private Generation? _jobOf;
@@ -72,13 +76,12 @@ public sealed class LoadMeter : Border
         var cpu = SampleMachine();
         if (cpu >= 0)
             Set(_cpu, cpu, $"{cpu:0}%");
-        var mem = new MEMORYSTATUSEX { dwLength = (uint)Marshal.SizeOf<MEMORYSTATUSEX>() };
         double total = 0;
-        if (GlobalMemoryStatusEx(ref mem))
+        if (Mem())
         {
-            total = mem.ullTotalPhys;
-            var used = mem.ullTotalPhys - mem.ullAvailPhys;
-            Set(_ram, 100.0 * used / total, $"{Gb(used)} / {Gb(mem.ullTotalPhys)} GB");
+            total = _memTotal;
+            var used = _memUsed;
+            Set(_ram, 100.0 * used / total, $"{Gb(used)} / {Gb(total)} GB");
         }
         if (GpuStats.Percent >= 0)
             Set(_gpu, GpuStats.Percent, $"{GpuStats.Percent:0}%");
@@ -115,10 +118,10 @@ public sealed class LoadMeter : Border
         _jobCpu = t;
         _jobAt = now;
         var bytes = g.MemoryBytes();
-        Set(_genRam, total > 0 ? 100.0 * bytes / total : 0, $"{Gb((ulong)bytes)} GB");
+        Set(_genRam, total > 0 ? 100.0 * bytes / total : 0, $"{Gb((double)bytes)} GB");
     }
 
-    private static string Gb(ulong bytes) => (bytes / 1073741824.0).ToString("0.0");
+    private static string Gb(double bytes) => (bytes / 1073741824.0).ToString("0.0");
 
     private static void Set((TextBlock value, ProgressBar bar) row, double percent, string text)
     {
@@ -132,6 +135,8 @@ public sealed class LoadMeter : Border
     /// <summary>The whole machine's busy share since the last call, in percent; -1 the first time.</summary>
     private double SampleMachine()
     {
+        if (!OperatingSystem.IsWindows())
+            return SampleProcStat();
         if (!GetSystemTimes(out var idle, out var kernel, out var user))
             return -1;
         var (i, k, u) = (idle.Value, kernel.Value, user.Value);
@@ -145,6 +150,67 @@ public sealed class LoadMeter : Border
         }
         (_idle, _kernel, _user) = (i, k, u);
         return result;
+    }
+
+    /// <summary>The machine's busy share from /proc/stat's aggregate line; -1 the first time.</summary>
+    private double SampleProcStat()
+    {
+        try
+        {
+            foreach (var line in File.ReadLines("/proc/stat"))
+            {
+                if (!line.StartsWith("cpu ", StringComparison.Ordinal))
+                    continue;
+                var f = line[4..].Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                var idle = (double)ulong.Parse(f[3]) + (f.Length > 4 ? ulong.Parse(f[4]) : 0);
+                var busy = f.Skip(1).Take(3).Sum(x => (double)ulong.Parse(x))
+                           + f.Skip(6).Take(4).Sum(x => (double)ulong.Parse(x));
+                double result = -1;
+                if (_lSampled)
+                {
+                    var dIdle = idle - _lIdle;
+                    var all = busy + idle - _lBusy - _lIdle;
+                    if (all > 0)
+                        result = 100.0 * (all - dIdle) / all;
+                }
+                (_lBusy, _lIdle) = (busy, idle);
+                _lSampled = true;
+                return result;
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or FormatException) { }
+        return -1;
+    }
+
+    /// <summary>The machine's memory now, total and used in bytes; false when the platform will not say.</summary>
+    private bool Mem()
+    {
+        _memTotal = _memUsed = 0;
+        if (OperatingSystem.IsWindows())
+        {
+            var mem = new MEMORYSTATUSEX { dwLength = (uint)Marshal.SizeOf<MEMORYSTATUSEX>() };
+            if (!GlobalMemoryStatusEx(ref mem))
+                return false;
+            _memTotal = mem.ullTotalPhys;
+            _memUsed = mem.ullTotalPhys - mem.ullAvailPhys;
+            return true;
+        }
+        try
+        {
+            foreach (var line in File.ReadLines("/proc/meminfo"))
+            {
+                var parts = line.Split(' ', ':', StringSplitOptions.RemoveEmptyEntries);
+                if (parts.Length < 2)
+                    continue;
+                var kB = 1024.0 * double.Parse(parts[1], CultureInfo.InvariantCulture);
+                if (parts[0] == "MemTotal")
+                    _memTotal = kB;
+                else if (parts[0] == "MemAvailable")
+                    _memUsed = _memTotal - kB;
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or FormatException) { }
+        return _memTotal > 0;
     }
 
     [StructLayout(LayoutKind.Sequential)]

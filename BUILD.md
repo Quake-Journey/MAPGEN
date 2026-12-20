@@ -10,6 +10,22 @@ python -c "import sys; sys.path.insert(0, 'tools'); from pathlib import Path; fr
 
 `tools/check_mapgen_pipeline.py` lists the sources (`SOURCES`) and the flags.
 
+On Linux the check script does not run (its donor and pinned-compiler paths are
+Windows paths), but the same sources build with the same flags plus the two the
+host needs - `_GNU_SOURCE` for the crash record's `backtrace`/`dladdr`, and
+`_DEFAULT_SOURCE` for `off_t` and `strnlen` under strict C17 - and `-ldl`:
+
+```
+gcc -std=c17 -O2 -Wall -Wextra -D_GNU_SOURCE -D_DEFAULT_SOURCE \
+    -DUSE_LITTLE_ENDIAN=1 -DUSE_CLIENT=0 -DUSE_SERVER=0 -DUSE_NEW_GAME_API=0 \
+    -Iinc -Isrc/mapgen \
+    $(sed -n '37,83p' tools/check_mapgen_pipeline.py | grep -o '"[^"]*\.c"' | tr -d '"') \
+    -o build/bin/pipeline -lm -lz -ldl
+```
+
+The driver compiles through `sh` here rather than `cmd.exe`, so its quote
+pairs are ordinary `sh` quoting; every other source was already portable.
+
 ## The map compiler (`q2tool.exe`)
 
 The generator compiles maps with a pinned, patched build of q2tools-220 (GPL-2.0): `tools/build_pinned_compiler.py`

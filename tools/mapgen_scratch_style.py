@@ -203,7 +203,12 @@ def palette_people(seed: int, players=2, game=None, maps=None) -> dict:
     the user ticked (any, one or several; brief 21+): one of them by the run's number, measured here when the
     reference table does not hold it; none ticked - the PO's 26 of the reference table, of the map's class."""
     import mapgen_people_style as people
-    ref = json.loads(people.OUT.read_text(encoding="utf-8"))
+    try:
+        ref = json.loads(people.OUT.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        # the reference table is written by tools/mapgen_people_style.py --write and is not in the repo; without it
+        # (or when a measured map is missing from it) the generator's taste stands in for people's maps
+        return palette_generator(seed)
     if maps:
         rnd = random.Random(seed * 2654435761 % (1 << 32) + 5)
         entry = rnd.choice(list(maps))
@@ -229,6 +234,8 @@ def palette_people(seed: int, players=2, game=None, maps=None) -> dict:
         if r.get("class") == cls and r.get("known", 0) >= 0.9 and twin not in seen and r.get("coloured", 1) >= 0.55:
             seen.add(twin)
             names.append(n)
+    if not names:
+        return palette_generator(seed)
     rnd = random.Random(seed * 2654435761 % (1 << 32) + 5)
     name = rnd.choice(names)
     r = ref["maps"][name]

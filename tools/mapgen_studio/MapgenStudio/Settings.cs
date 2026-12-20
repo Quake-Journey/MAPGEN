@@ -15,8 +15,8 @@ public sealed class Settings
     public string Language { get; set; } = "ru";          // ru | en
     public string Theme { get; set; } = "system";         // system | light | dark
     public string StartPage { get; set; } = "home";       // home | generate | library: the page the program opens on
-    public string MapsDir { get; set; } = @"data\maps";
-    public string BspDir { get; set; } = @"data\bsp";
+    public string MapsDir { get; set; } = "data/maps";
+    public string BspDir { get; set; } = "data/bsp";
     public string TempDir { get; set; } = "temp";
     public string ClientDir { get; set; } = "";
     /* the PO, 06.10: «предложить указать к нему путь» - a python.exe chosen by the user, first before any other */
@@ -106,10 +106,10 @@ public sealed class Settings
     public string MapsPath => Resolve(MapsDir);
     public string BspPath => Resolve(BspDir);
     public string TempPath => Resolve(TempDir);
-    public string CoversPath => Resolve(@"data\covers");
-    public string DescriptionsPath => Resolve(@"data\descriptions");
+    public string CoversPath => Resolve("data/covers");
+    public string DescriptionsPath => Resolve("data/descriptions");
     /// <summary>Brief 9 D5: each finished run's small evidence (ledger, progress, plan ...), kept beside its map.</summary>
-    public string RunsPath => Resolve(@"data\runs");
+    public string RunsPath => Resolve("data/runs");
 
     /// <summary>The program's settings; with «Случайный вариант» on, a new variant number for this session's first run.</summary>
     public static Settings Load()
@@ -320,9 +320,12 @@ public sealed class Settings
         if (string.IsNullOrWhiteSpace(dir) || !Directory.Exists(dir) || !Directory.Exists(Path.Combine(dir, "baseq2")))
             return (false, "");
         // the game itself, not its dedicated server or a tool beside it: the shortest q2pro name first
-        var exes = Directory.GetFiles(dir, "*.exe")
-                            .Where(e => !Path.GetFileName(e).Contains("dedicated", StringComparison.OrdinalIgnoreCase))
-                            .OrderBy(e => Path.GetFileName(e).Length).ToArray();
+        var pattern = OperatingSystem.IsWindows() ? "*.exe" : "*";
+        var exes = Directory.EnumerateFiles(dir, pattern)
+                            .Where(e => OperatingSystem.IsWindows()
+                                     || (File.GetUnixFileMode(e) & (UnixFileMode.UserExecute | UnixFileMode.GroupExecute
+                                                                     | UnixFileMode.OtherExecute)) != 0)
+                            .Where(e => !Path.GetFileName(e).Contains("dedicated", StringComparison.OrdinalIgnoreCase)).OrderBy(e => Path.GetFileName(e).Length).ToArray();
         var best = exes.FirstOrDefault(e => Path.GetFileName(e).StartsWith("q2pro", StringComparison.OrdinalIgnoreCase))
                    ?? exes.FirstOrDefault(e => Path.GetFileName(e).Contains("quake", StringComparison.OrdinalIgnoreCase))
                    ?? exes.FirstOrDefault();
