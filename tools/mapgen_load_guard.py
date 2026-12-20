@@ -325,7 +325,7 @@ def refuse_disk_generation(argv) -> None:
     Studio runs it, or not at all - a hard stop here, for every tool that launches it through the load guard.
     """
     words = [str(a) for a in argv]
-    if words and os.path.basename(words[0]).lower() == "pipeline.exe" and "--memory" not in words:
+    if words and os.path.basename(words[0]).lower() in ("pipeline.exe", "pipeline") and "--memory" not in words:
         raise SystemExit("load guard: pipeline.exe without --memory refused - the generator's work stays in RAM "
                          "(the PO's rule); generations to measure come from the PO's own Studio runs")
 
@@ -335,7 +335,10 @@ def popen(argv, *, creationflags: int = 0, **kw) -> subprocess.Popen:
     refuse_disk_generation(argv)
     before = pin_self()
     flags = creationflags | BELOW_NORMAL
-    p = subprocess.Popen([str(a) for a in argv], creationflags=flags, **kw)
+    args = [str(a) for a in argv]
+    if sys.platform != "win32":
+        flags = 0                     # subprocess.Popen: creationflags is Windows-only
+    p = subprocess.Popen(args, creationflags=flags, **kw)
     after = _pin(p.pid, is_handle=False)
     _lower_io(p.pid)                 # row 376: and the disk
     _CHILDREN.append(p)

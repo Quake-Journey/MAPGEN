@@ -64,6 +64,17 @@ public sealed partial class MainWindow
         return done();
     }
 
+    private static async Task<bool> UntilUi(Func<bool> doneUi, int seconds)
+    {
+        var end = DateTime.Now.AddSeconds(seconds);
+        while (true)
+        {
+            var ok = await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(doneUi);
+            if (ok || DateTime.Now >= end) return ok;
+            await Task.Delay(100);
+        }
+    }
+
     private static async Task Run(MainWindow w, Action<string, bool, string> check)
     {
         void Check(string what, bool ok, string detail = "") => check(what, ok, detail);
@@ -201,7 +212,15 @@ public sealed partial class MainWindow
         Check("resumed, the same options go to the generator (the replay must deal the same plan)",
               relaunched.Contains("--digs 3") && relaunched.Contains("--annexes 0 384 384 256") && relaunched.Contains("--resume"));
         Check("resumed, it replays and goes on", await Until(() => r.Accepted > 0 || !r.Running, 20), r.Stage);
-        // row 411 (the PO, 05.10): what of each planned kind is done, the plan's edits on the plan, the light's steps
+        // row 411 (the PO, 05.10): the light compile's steps and shares - the stage may have moved past "light" by
+        // the time the check starts (the resumed run is fast); what matters is that the step was shown
+        Check("the light compile's step and share show on its stage",
+              await UntilUi(() =>
+                  r.LightNow().Length > 0
+                  && w.GetVisualDescendants().OfType<TextBlock>().Any(t => (t.Text ?? "").Contains(r.LightNow()))
+                  , 60),
+              $"{r.Stage}: {r.LightNow()}");
+        // row 411 (the PO, 05.10): what of each planned kind is done, the plan's edits on the plan
         Check("the run page says how much of each kind in the plan is done",
               await Until(() => r.PlanRows().Count > 0
                                 && r.PlanRows().All(x => w.GetVisualDescendants().OfType<TextBlock>().Any(t => (t.Text ?? "") == x.name))
@@ -212,10 +231,6 @@ public sealed partial class MainWindow
               string.Join(", ", r.PlanRows().Select(x => $"{x.name} {x.done}/{x.planned}")));
         Check("the plan view holds the plan's edits, still to come drawn faint",
               w._runView?.Scheme.Model.Plan.Count == 10, $"{w._runView?.Scheme.Model.Plan.Count}");
-        Check("the light compile's step and share show on its stage",
-              await Until(() => r.Stage == "light" && r.LightNow().Length > 0
-                                && w.GetVisualDescendants().OfType<TextBlock>().Any(t => (t.Text ?? "").Contains(r.LightNow())), 60),
-              $"{r.Stage}: {r.LightNow()}");
         Check("and ends", await Until(() => !r.Running, 60), r.Stage);
         // brief 9 D4: what the second map gave - its rooms built and the rooms in its skin - said at the end, and counted
         // in «Сделано по плану»
