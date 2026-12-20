@@ -30,6 +30,9 @@
 #else
 #include <unistd.h>
 #include <sys/stat.h>
+#include <sys/mman.h>
+#include <fcntl.h>
+#include <ctype.h>
 #include <errno.h>
 #endif
 
@@ -101,7 +104,35 @@ static void put_section(const char *rel, const char *from)
     fclose(f);
     /* never closed: the section lives as long as this run */
 #else
-    (void)rel; (void)from;      /* no sections outside Windows: the run keeps its files */
+    FILE *f = fopen(from, "rb");
+    if (!f)
+        return;
+    fseek(f, 0, SEEK_END);
+    const long n = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    /* Local\q2mem_<root>/<rel> has no name a POSIX shared object can take: "/q2mem_" + the root and the relative,
+       every run's own name, every other letter or mark made an underscore - the reader finds it by the same rule */
+    char name[320], plain[256];
+    snprintf(plain, sizeof(plain), "%s/%s", g_root, rel);
+    char *p = stpcpy(name, "/q2mem_");
+    const char *end = name + sizeof(name) - 1;
+    for (const char *c = plain; *c && p < end; c++)
+        *p++ = isalnum((unsigned char)*c) ? *c : '_';
+    *p = '\0';
+    const int fd = shm_open(name, O_CREAT | O_RDWR, 0666);
+    if (fd < 0) { fclose(f); return; }
+    if (ftruncate(fd, 32 + (off_t)n) != 0) { close(fd); fclose(f); return; }
+    unsigned char *view = mmap(NULL, 32 + (off_t)n, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    if (view == MAP_FAILED) { close(fd); fclose(f); return; }
+    memcpy(view, "Q2MEM1\0\0", 8);
+    const unsigned long long room = (unsigned long long)n, size = (unsigned long long)n;
+    memcpy(view + 8, &room, 8);
+    memcpy(view + 16, &size, 8);
+    const size_t got = fread(view + 32, 1, (size_t)n, f);
+    const unsigned long long present = got == (size_t)n ? 1 : 0;
+    memcpy(view + 24, &present, 8);
+    fclose(f);
+    close(fd);          /* the mapping outlives this: the section lives as long as this run's holders */
 #endif
 }
 

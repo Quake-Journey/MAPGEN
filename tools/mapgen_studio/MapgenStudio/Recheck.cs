@@ -36,7 +36,7 @@ public static class Recheck
                   $"os.environ['MAPGEN_GAME']=r'{Path.Combine(s.ClientDir, "baseq2")}';" +
                   $"os.environ['MAPGEN_DONORS']=r'{Engine.DonorsDir}';" +
                   (Directory.Exists(helpers) ? $"os.environ['MAPGEN_HELPERS']=r'{helpers}';" : "") +
-                  $"os.environ['MAPGEN_Q2TOOL']=r'{Path.Combine(Engine.Dir, "q2tool.exe")}';" +
+                  $"os.environ['MAPGEN_Q2TOOL']=r'{Path.Combine(Engine.Dir, Engine.Tool("q2tool"))}';" +
                   (File.Exists(Path.Combine(Engine.Dir, "textures", "mapgen", "catalogue.json"))
                       ? $"os.environ['MAPGEN_TEXTURE_PACK']=r'{Engine.Dir}';" : "");
         var script = Path.Combine(Engine.Repo!, "tools", "check_mapgen_new_map.py");
