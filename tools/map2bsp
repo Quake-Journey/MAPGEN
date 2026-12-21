@@ -1,13 +1,23 @@
 #!/bin/bash
-# map2bsp <file.map> - fill __TB_empty faces with the nearest real texture,
-# compile bsp, install into Quake 2. Prints OK or why it failed.
+# map2bsp <file.map> - fill __TB_empty faces from nearest real texture,
+# then bsp -> vis -> rad, install into Quake 2.
 set -u
 Q2="/mnt/f1576a87-a1e0-4bc9-86e3-14bedf2c1535/SteamLibrary/steamapps/common/Quake 2/baseq2"
 QT="$HOME/.local/share/mapgen-studio-dist/engine/q2tool"
+FIX="$HOME/.local/share/mapgen-studio-dist/tools/map2bsp_fix_textures.py"
 MAP="$1"
 [ -f "$MAP" ] || { echo "no such file: $MAP"; exit 1; }
-python3 "$QT/tools_fix_textures.py" "$MAP" 2>/dev/null || true
-"$QT" -bsp -threads 1 -moddir "$Q2" -basedir "$Q2" -gamedir "$Q2" "$MAP" 2>&1 | grep -E "leaked|Error" | head -2
+python3 "$FIX" "$MAP" | tail -1
+LOG=/tmp/map2bsp_$(basename "$MAP").log
+"$QT" -bsp -threads 1 -moddir "$Q2" -basedir "$Q2" -gamedir "$Q2" "$MAP" > "$LOG" 2>&1
 BASE="${MAP%.map}"
-if [ -s "$BASE.bsp" ]; then cp "$BASE.bsp" "$Q2/maps/"; echo "OK: $BASE.bsp -> $Q2/maps/"
-else echo "FAILED: still leaked - fill the hole in TrenchBroom"; exit 1; fi
+if [ ! -s "$BASE.bsp" ]; then
+    grep -m3 -E "leaked|ERROR|Error" "$LOG" || echo "bsp failed - see $LOG"
+    exit 1
+fi
+echo "== vis"
+"$QT" -vis -threads 4 -moddir "$Q2" -basedir "$Q2" -gamedir "$Q2" "$MAP" >> "$LOG" 2>&1 || echo "(vis failed: $?)"
+echo "== rad"
+"$QT" -rad -threads 4 -maxdata 8388608 -moddir "$Q2" -basedir "$Q2" -gamedir "$Q2" "$MAP" >> "$LOG" 2>&1 || echo "(rad failed: $?)"
+cp "$BASE.bsp" "$Q2/maps/"
+echo "OK: $BASE.bsp -> Quake 2 maps/ (load with: map $(basename "$BASE"))"
