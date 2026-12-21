@@ -1,0 +1,13 @@
+#!/bin/bash
+# map2bsp <file.map> - fill __TB_empty faces with the nearest real texture,
+# compile bsp, install into Quake 2. Prints OK or why it failed.
+set -u
+Q2="/mnt/f1576a87-a1e0-4bc9-86e3-14bedf2c1535/SteamLibrary/steamapps/common/Quake 2/baseq2"
+QT="$HOME/.local/share/mapgen-studio-dist/engine/q2tool"
+MAP="$1"
+[ -f "$MAP" ] || { echo "no such file: $MAP"; exit 1; }
+python3 "$QT/tools_fix_textures.py" "$MAP" 2>/dev/null || true
+"$QT" -bsp -threads 1 -moddir "$Q2" -basedir "$Q2" -gamedir "$Q2" "$MAP" 2>&1 | grep -E "leaked|Error" | head -2
+BASE="${MAP%.map}"
+if [ -s "$BASE.bsp" ]; then cp "$BASE.bsp" "$Q2/maps/"; echo "OK: $BASE.bsp -> $Q2/maps/"
+else echo "FAILED: still leaked - fill the hole in TrenchBroom"; exit 1; fi
