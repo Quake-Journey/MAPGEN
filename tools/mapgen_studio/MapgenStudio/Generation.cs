@@ -2094,7 +2094,26 @@ public sealed class Generation
             if (Request.SaveMapSource && File.Exists(source))
             {
                 Directory.CreateDirectory(_s.MapsPath);
-                File.Copy(source, Path.Combine(_s.MapsPath, LibraryName + ".map"), true);
+                var saved = Path.Combine(_s.MapsPath, LibraryName + ".map");
+                File.Copy(source, saved, true);
+                /* the library copy is for editors: Valve 220 axes -> classic, so TrenchBroom can open it */
+                if (Engine.Python != null)
+                {
+                    try
+                    {
+                        using var conv = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+                        {
+                            FileName = Engine.Python!,
+                            Arguments = $"\"{Path.Combine(Engine.Repo!, "tools", "mapgen_classic_dialect.py")}\" \"{saved}\"",
+                            WorkingDirectory = RunDir,
+                            RedirectStandardOutput = true,
+                            RedirectStandardError = true,
+                            UseShellExecute = false,
+                        })!;
+                        conv.WaitForExit(15000);
+                    }
+                    catch { /* the library keeps the original if the converter fails */ }
+                }
             }
             Directory.CreateDirectory(_s.DescriptionsPath);
             if (File.Exists(_gatesOut))
