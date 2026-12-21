@@ -25,6 +25,8 @@ with open(src, encoding="latin-1") as i, open(dest, "w", encoding="latin-1") as 
             n += 1
         elif '"mapversion" "220"' in line:
             o.write(line.replace('"220"', '"200"'))
+        elif line.strip() == "// Format: Valve":
+            o.write("// Format: Quake\n")
         else:
             o.write(line)
 print(f"converted {n} faces -> {dest}")
